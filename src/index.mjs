@@ -1,0 +1,23 @@
+import pkg from './index.cjs';
+
+export const CITIES = pkg.CITIES;
+export const METHODS = pkg.METHODS;
+export const PRAYERS = pkg.PRAYERS;
+export const PRAYER_NAMES_AR = pkg.PRAYER_NAMES_AR;
+export const HIJRI_MONTHS = pkg.HIJRI_MONTHS;
+export const HIJRI_MONTHS_EN = pkg.HIJRI_MONTHS_EN;
+export const prayerTimes = pkg.prayerTimes;
+export const nextPrayer = pkg.nextPrayer;
+export const qibla = pkg.qibla;
+export const toHijri = pkg.toHijri;
+export const fromHijri = pkg.fromHijri;
+export const isRamadan = pkg.isRamadan;
+export const saudiHolidays = pkg.saudiHolidays;
+export const isWorkingDay = pkg.isWorkingDay;
+export const workingHours = pkg.workingHours;
+export const addWorkingDays = pkg.addWorkingDays;
+export const workingDaysBetween = pkg.workingDaysBetween;
+export const parseSchedule = pkg.parseSchedule;
+export const explainSchedule = pkg.explainSchedule;
+export const nextRuns = pkg.nextRuns;
+export default pkg.prayerTimes;
