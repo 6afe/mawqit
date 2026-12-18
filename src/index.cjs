@@ -43,14 +43,28 @@ const CITIES = {
   buraidah: { name: 'Buraidah', nameAr: 'بريدة', lat: 26.3260, lng: 43.9750 },
 };
 
+/** Validate and copy a Date argument; throws a clear TypeError instead of an obscure Intl RangeError. */
+function asDate(value, label = 'date') {
+  const d = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (Number.isNaN(d.getTime())) throw new TypeError(`${label} must be a valid Date (got ${String(value)})`);
+  return d;
+}
+
+function checkCoord(value, min, max, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new RangeError(`${label} must be a number between ${min} and ${max} (got ${String(value)})`);
+  }
+  return value;
+}
+
 function resolvePlace(options = {}) {
   if (options.city) {
     const city = CITIES[String(options.city).toLowerCase()];
     if (!city) throw new Error(`unknown city "${options.city}"; known: ${Object.keys(CITIES).join(', ')}`);
     return { ...city, timeZone: options.timeZone || 'Asia/Riyadh', tzOffset: options.tzOffset };
   }
-  const lat = options.lat ?? CITIES.riyadh.lat;
-  const lng = options.lng ?? CITIES.riyadh.lng;
+  const lat = checkCoord(options.lat ?? CITIES.riyadh.lat, -90, 90, 'lat');
+  const lng = checkCoord(options.lng ?? CITIES.riyadh.lng, -180, 180, 'lng');
   return { name: options.name || 'custom', lat, lng, timeZone: options.timeZone || 'Asia/Riyadh', tzOffset: options.tzOffset };
 }
 
@@ -112,6 +126,9 @@ function toHijri(date = new Date()) {
  * Found by binary search over the platform's Umm al-Qura calendar.
  */
 function fromHijri(year, month, day) {
+  if (![year, month, day].every(Number.isInteger) || month < 1 || month > 12 || day < 1 || day > 30) {
+    throw new RangeError(`invalid Hijri date ${year}-${month}-${day}; month must be 1..12 and day 1..30`);
+  }
   const target = year * 372 + month * 31 + day;
   const key = (d) => { const h = toHijri(d); return h.year * 372 + h.month * 31 + h.day; };
   let lo = Date.UTC(year + 578, 0, 1); // Hijri year Y starts around Gregorian Y+578/579
@@ -168,6 +185,7 @@ const PRAYER_NAMES_AR = { fajr: 'الفجر', sunrise: 'الشروق', dhuhr: '�
  * Returns { date, hijri, place, method, times: {fajr: Date,...}, formatted: {fajr:'05:21',...} }
  */
 function prayerTimes(date = new Date(), options = {}) {
+  date = asDate(date);
   const place = resolvePlace(options);
   const method = METHODS[options.method || 'ummalqura'];
   if (!method) throw new Error(`unknown method "${options.method}"; known: ${Object.keys(METHODS).join(', ')}`);
@@ -202,6 +220,10 @@ function prayerTimes(date = new Date(), options = {}) {
   }
 
   const adjustments = options.adjustments || {};
+  for (const [k, v] of Object.entries(adjustments)) {
+    if (!PRAYERS.includes(k)) throw new Error(`unknown prayer "${k}" in adjustments; use ${PRAYERS.join(', ')}`);
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new TypeError(`adjustments.${k} must be a number of minutes`);
+  }
   const times = {};
   const formatted = {};
   for (const p of PRAYERS) {
@@ -218,8 +240,27 @@ function prayerTimes(date = new Date(), options = {}) {
   };
 }
 
+/**
+ * Prayer times for `days` consecutive local calendar days starting at the
+ * day containing `from` (a timetable). Returns an array of prayerTimes results.
+ */
+function prayerTimesRange(from = new Date(), days = 30, options = {}) {
+  from = asDate(from, 'from');
+  if (!Number.isInteger(days) || days < 1 || days > 400) throw new RangeError('days must be an integer between 1 and 400');
+  const place = resolvePlace(options);
+  let key = keyOfInstant(from, place.timeZone);
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const [y, m, d] = key.split('-').map(Number);
+    out.push(prayerTimes(localToInstant(y, m, d, 12 * 60, place), options));
+    key = addDaysKey(key, 1);
+  }
+  return out;
+}
+
 /** Current and next prayer at an instant. */
 function nextPrayer(date = new Date(), options = {}) {
+  date = asDate(date);
   const today = prayerTimes(date, options);
   const order = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
   let current = null;
@@ -342,6 +383,8 @@ function workingHours(date = new Date(), options = {}) {
 }
 
 function addWorkingDays(date, n, options = {}) {
+  date = asDate(date);
+  if (!Number.isInteger(n)) throw new TypeError('n must be an integer number of working days');
   let key = keyOfInstant(date, options.timeZone || 'Asia/Riyadh');
   const step = n >= 0 ? 1 : -1;
   let remaining = Math.abs(n);
@@ -356,6 +399,7 @@ function addWorkingDays(date, n, options = {}) {
 }
 
 function workingDaysBetween(a, b, options = {}) {
+  a = asDate(a, 'a'); b = asDate(b, 'b');
   let ka = keyOfInstant(a, options.timeZone || 'Asia/Riyadh');
   const kb = keyOfInstant(b, options.timeZone || 'Asia/Riyadh');
   if (ka === kb) return 0;
@@ -372,17 +416,43 @@ function workingDaysBetween(a, b, options = {}) {
 const WEEKDAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+/** Parse one `@filter` clause (text after the @). */
+function parseFilter(raw, expr) {
+  const f = raw.trim().toLowerCase();
+  if (!f) throw new Error(`empty filter in "${expr}"`);
+  if (f === 'daily') return { type: 'daily' };
+  if (f === 'working' || f === 'saudi-working') return { type: 'working' };
+  if (f === 'weekend') return { type: 'weekend' };
+  if (f === 'ramadan') return { type: 'ramadan' };
+  if (f.startsWith('hijri:')) {
+    const hm = f.slice(6).match(/^(\*|\d{1,2})-(\*|\d{1,2})$/);
+    if (!hm) throw new Error(`invalid hijri filter "${raw}"; use @hijri:MM-DD`);
+    const filter = {
+      type: 'hijri',
+      month: hm[1] === '*' ? null : +hm[1],
+      day: hm[2] === '*' ? null : +hm[2],
+    };
+    if (filter.month !== null && (filter.month < 1 || filter.month > 12)) throw new Error('hijri month must be 1..12');
+    if (filter.day !== null && (filter.day < 1 || filter.day > 30)) throw new Error('hijri day must be 1..30');
+    return filter;
+  }
+  const days = f.split(',').map((x) => x.trim());
+  if (!days.every((d) => d in WEEKDAYS)) throw new Error(`unknown filter "${raw}"`);
+  return { type: 'weekdays', days: days.map((d) => WEEKDAYS[d]) };
+}
+
 /**
  * Parse a mawqit schedule expression:
  *   <anchor>[+/-offset] [@filter]
  * anchor: fajr|sunrise|dhuhr|asr|maghrib|isha | HH:MM
  * offset: +30m, -15m, +1h, +1h30m, -45s
  * filter: @daily (default) | @working | @weekend | @ramadan |
- *         @sun,@mon,... (comma list) | @hijri:MM-DD | @hijri:*-DD | @hijri:MM-*
+ *         @sun,mon,... (comma list) | @hijri:MM-DD | @hijri:*-DD | @hijri:MM-*
+ *   Several filters are ANDed: `fajr @working @ramadan`.
  */
 function parseSchedule(expr) {
   if (typeof expr !== 'string' || !expr.trim()) throw new Error('schedule expression must be a non-empty string');
-  const [main, filterPart] = expr.trim().split(/\s*@\s*/);
+  const [main, ...filterParts] = expr.trim().split(/\s*@\s*/);
   const m = main.match(/^([a-z]+|\d{1,2}:\d{2})\s*([+-]\s*(?:\d+h)?\s*(?:\d+m)?\s*(?:\d+s)?)?$/i);
   if (!m) throw new Error(`cannot parse schedule "${expr}"`);
   const anchorRaw = m[1].toLowerCase();
@@ -402,27 +472,9 @@ function parseSchedule(expr) {
     offsetMinutes = sign * ((h ? +h[1] * 60 : 0) + (min ? +min[1] : 0) + (s ? +s[1] / 60 : 0));
   }
   let filter = { type: 'daily' };
-  if (filterPart) {
-    const f = filterPart.trim().toLowerCase();
-    if (f === 'daily') filter = { type: 'daily' };
-    else if (f === 'working' || f === 'saudi-working') filter = { type: 'working' };
-    else if (f === 'weekend') filter = { type: 'weekend' };
-    else if (f === 'ramadan') filter = { type: 'ramadan' };
-    else if (f.startsWith('hijri:')) {
-      const hm = f.slice(6).match(/^(\*|\d{1,2})-(\*|\d{1,2})$/);
-      if (!hm) throw new Error(`invalid hijri filter "${filterPart}"; use @hijri:MM-DD`);
-      filter = {
-        type: 'hijri',
-        month: hm[1] === '*' ? null : +hm[1],
-        day: hm[2] === '*' ? null : +hm[2],
-      };
-      if (filter.month !== null && (filter.month < 1 || filter.month > 12)) throw new Error('hijri month must be 1..12');
-      if (filter.day !== null && (filter.day < 1 || filter.day > 30)) throw new Error('hijri day must be 1..30');
-    } else {
-      const days = f.split(',').map((s) => s.trim());
-      if (!days.every((d) => d in WEEKDAYS)) throw new Error(`unknown filter "${filterPart}"`);
-      filter = { type: 'weekdays', days: days.map((d) => WEEKDAYS[d]) };
-    }
+  if (filterParts.length) {
+    const parsed = filterParts.map((f) => parseFilter(f, expr));
+    filter = parsed.length === 1 ? parsed[0] : { type: 'all', filters: parsed };
   }
   return { anchor, offsetMinutes, filter, source: expr };
 }
@@ -434,17 +486,21 @@ function explainSchedule(expr) {
     : `${String(Math.floor(s.anchor.minutes / 60)).padStart(2, '0')}:${String(s.anchor.minutes % 60).padStart(2, '0')}`;
   const offsetText = s.offsetMinutes === 0 ? ''
     : ` ${s.offsetMinutes > 0 ? '+' : '−'} ${Math.abs(s.offsetMinutes)} min`;
+  const describe = (filter) => {
   let filterText;
-  switch (s.filter.type) {
+  switch (filter.type) {
     case 'working': filterText = 'on Saudi working days (Sun–Thu, excluding public holidays)'; break;
     case 'weekend': filterText = 'on the Saudi weekend (Fri–Sat)'; break;
     case 'ramadan': filterText = 'during Ramadan only'; break;
-    case 'weekdays': filterText = 'on ' + s.filter.days.map((d) => WEEKDAY_NAMES[d]).join(', '); break;
+    case 'weekdays': filterText = 'on ' + filter.days.map((d) => WEEKDAY_NAMES[d]).join(', '); break;
     case 'hijri':
-      filterText = `on Hijri ${s.filter.month === null ? 'any month' : HIJRI_MONTHS_EN[s.filter.month - 1]}${s.filter.day === null ? '' : ' day ' + s.filter.day}`;
+      filterText = `on Hijri ${filter.month === null ? 'any month' : HIJRI_MONTHS_EN[filter.month - 1]}${filter.day === null ? '' : ' day ' + filter.day}`;
       break;
     default: filterText = 'every day';
   }
+  return filterText;
+  };
+  const filterText = s.filter.type === 'all' ? s.filter.filters.map(describe).join(' and ') : describe(s.filter);
   return `${anchorText}${offsetText}, ${filterText}`;
 }
 
@@ -452,6 +508,7 @@ function dayMatchesFilter(key, filter, options) {
   const wd = weekdayOfKey(key);
   switch (filter.type) {
     case 'daily': return true;
+    case 'all': return filter.filters.every((f) => dayMatchesFilter(key, f, options));
     case 'weekend': return wd === 5 || wd === 6;
     case 'weekdays': return filter.days.includes(wd);
     case 'working': return isWorkingKey(key, options);
@@ -475,8 +532,9 @@ function dayMatchesFilter(key, filter, options) {
  */
 function nextRuns(expr, options = {}) {
   const schedule = typeof expr === 'string' ? parseSchedule(expr) : expr;
-  const from = options.from ? new Date(options.from) : new Date();
+  const from = options.from ? asDate(options.from, 'from') : new Date();
   const count = options.count ?? 5;
+  if (!Number.isInteger(count) || count < 0) throw new RangeError('count must be a non-negative integer');
   const place = resolvePlace(options);
   const results = [];
   let key = keyOfInstant(from, place.timeZone);
@@ -501,7 +559,7 @@ function nextRuns(expr, options = {}) {
 
 module.exports = {
   CITIES, METHODS, PRAYERS, PRAYER_NAMES_AR, HIJRI_MONTHS, HIJRI_MONTHS_EN,
-  prayerTimes, nextPrayer, qibla,
+  prayerTimes, prayerTimesRange, nextPrayer, qibla,
   toHijri, fromHijri, isRamadan,
   saudiHolidays, isWorkingDay, workingHours, addWorkingDays, workingDaysBetween,
   parseSchedule, explainSchedule, nextRuns,

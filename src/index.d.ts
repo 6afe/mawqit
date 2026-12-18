@@ -30,18 +30,25 @@ export interface PrayerTimesResult {
   formatted: Record<'fajr' | 'sunrise' | 'dhuhr' | 'asr' | 'maghrib' | 'isha', string>;
 }
 
-export declare function prayerTimes(
-  date?: Date,
-  options?: PlaceOptions & {
-    method?: string;
-    asrFactor?: 1 | 2;
-    adjustments?: Partial<Record<string, number>>;
-  }
-): PrayerTimesResult;
+export type PrayerName = 'fajr' | 'sunrise' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+export interface PrayerOptions extends PlaceOptions {
+  method?: 'ummalqura' | 'mwl' | 'egyptian' | 'karachi' | 'isna' | 'dubai' | 'qatar' | 'kuwait';
+  asrFactor?: 1 | 2;
+  /** Minutes added to each computed time, e.g. { fajr: -2 }. */
+  adjustments?: Partial<Record<PrayerName, number>>;
+}
+
+export declare function prayerTimes(date?: Date, options?: PrayerOptions): PrayerTimesResult;
+
+export declare function prayerTimesRange(
+  from?: Date,
+  days?: number,
+  options?: PrayerOptions
+): PrayerTimesResult[];
 
 export declare function nextPrayer(
   date?: Date,
-  options?: PlaceOptions & { method?: string }
+  options?: PrayerOptions
 ): {
   current: { name: string; nameAr: string; time: Date } | null;
   next: { name: string; nameAr: string; time: Date };
@@ -66,19 +73,26 @@ export declare function workingHours(
   date?: Date,
   options?: { sector?: 'private' | 'government' }
 ): { working: boolean; ramadan: boolean; hours: number; start?: string; end?: string; note?: string };
-export declare function addWorkingDays(date: Date, n: number, options?: PlaceOptions & { sector?: string }): Date;
+export declare function addWorkingDays(date: Date, n: number, options?: PlaceOptions & { sector?: 'private' | 'government' }): Date;
 export declare function workingDaysBetween(a: Date, b: Date, options?: { sector?: string; timeZone?: string }): number;
 
 export interface Schedule {
   anchor: { type: 'prayer'; prayer: string } | { type: 'clock'; minutes: number };
   offsetMinutes: number;
-  filter: { type: string; days?: number[]; month?: number | null; day?: number | null };
+  filter: {
+    type: 'daily' | 'working' | 'weekend' | 'ramadan' | 'weekdays' | 'hijri' | 'all';
+    days?: number[];
+    month?: number | null;
+    day?: number | null;
+    /** Present when several @filters are combined (all must match). */
+    filters?: Schedule['filter'][];
+  };
   source: string;
 }
 export declare function parseSchedule(expr: string): Schedule;
 export declare function explainSchedule(expr: string | Schedule): string;
 export declare function nextRuns(
   expr: string | Schedule,
-  options?: PlaceOptions & { from?: Date | string; count?: number; method?: string; sector?: string }
+  options?: PrayerOptions & { from?: Date | string; count?: number; sector?: 'private' | 'government' }
 ): Date[];
 export default prayerTimes;

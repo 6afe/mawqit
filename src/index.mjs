@@ -7,6 +7,7 @@ export const PRAYER_NAMES_AR = pkg.PRAYER_NAMES_AR;
 export const HIJRI_MONTHS = pkg.HIJRI_MONTHS;
 export const HIJRI_MONTHS_EN = pkg.HIJRI_MONTHS_EN;
 export const prayerTimes = pkg.prayerTimes;
+export const prayerTimesRange = pkg.prayerTimesRange;
 export const nextPrayer = pkg.nextPrayer;
 export const qibla = pkg.qibla;
 export const toHijri = pkg.toHijri;

@@ -181,3 +181,66 @@ test('ESM entry', async () => {
   assert.equal(typeof esm.nextRuns, 'function');
   assert.equal(esm.default, esm.prayerTimes);
 });
+
+test('combined filters are ANDed (and no longer silently dropped)', () => {
+  const s = m.parseSchedule('fajr @working @ramadan');
+  assert.equal(s.filter.type, 'all');
+  assert.equal(s.filter.filters.length, 2);
+  assert.match(m.explainSchedule('fajr @working @ramadan'), /working days.* and during Ramadan/);
+  const runs = m.nextRuns('fajr @working @ramadan', { from: new Date('2027-02-01T00:00:00+03:00'), count: 3 });
+  assert.equal(runs.length, 3);
+  for (const r of runs) {
+    assert.equal(m.isRamadan(r), true);
+    assert.equal(m.isWorkingDay(r), true);
+  }
+  // a single filter keeps its old shape
+  assert.equal(m.parseSchedule('fajr @working').filter.type, 'working');
+});
+
+test('empty / unknown filter clauses are rejected', () => {
+  assert.throws(() => m.parseSchedule('fajr @working @'), /empty filter/);
+  assert.throws(() => m.parseSchedule('fajr @working @nope'), /unknown filter/);
+});
+
+test('prayerTimesRange builds a timetable across month and Ramadan boundaries', () => {
+  const rows = m.prayerTimesRange(new Date('2027-02-07T12:00:00+03:00'), 3, { city: 'makkah' });
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r) => r.gregorian.day), [7, 8, 9]);
+  // Umm al-Qura Isha goes from +90 to +120 min at the start of Ramadan
+  const gap = (r) => mins(r.formatted.isha) - mins(r.formatted.maghrib);
+  assert.deepEqual(rows.map(gap), [90, 120, 120]);
+  const year = m.prayerTimesRange(new Date('2026-12-30T12:00:00+03:00'), 4);
+  assert.deepEqual(year.map((r) => `${r.gregorian.month}-${r.gregorian.day}`), ['12-30', '12-31', '1-1', '1-2']);
+  assert.throws(() => m.prayerTimesRange(new Date(), 0), /days/);
+});
+
+test('invalid input gives clear errors instead of Intl internals', () => {
+  assert.throws(() => m.prayerTimes(new Date('nope')), /valid Date/);
+  assert.throws(() => m.prayerTimes(new Date(), { lat: 99 }), /lat must be/);
+  assert.throws(() => m.prayerTimes(new Date(), { lng: 'x' }), /lng must be/);
+  assert.throws(() => m.prayerTimes(new Date(), { adjustments: { fajr: 'x' } }), /minutes/);
+  assert.throws(() => m.prayerTimes(new Date(), { adjustments: { zuhr: 1 } }), /unknown prayer/);
+  assert.throws(() => m.fromHijri(1448, 13, 1), /invalid Hijri date/);
+  assert.throws(() => m.nextRuns('fajr', { count: 1.5 }), /count/);
+  assert.throws(() => m.addWorkingDays(new Date(), 1.5), /integer/);
+  // valid adjustments still work
+  const base = m.prayerTimes(new Date('2026-12-17T12:00:00+03:00'));
+  const adj = m.prayerTimes(new Date('2026-12-17T12:00:00+03:00'), { adjustments: { fajr: -2 } });
+  assert.equal(mins(base.formatted.fajr) - mins(adj.formatted.fajr), 2);
+});
+
+test('CLI timetable and --method', () => {
+  const bin = path.join(__dirname, '..', 'bin', 'mawqit.js');
+  const out = execFileSync(process.execPath, [bin, 'timetable', '--days', '2', '--from', '2027-02-08', '--city', 'riyadh'], { encoding: 'utf8' }).trim().split('\n');
+  assert.equal(out.length, 3);
+  assert.match(out[0], /^date\thijri\tfajr/);
+  assert.match(out[1], /^2027-02-08\t1448-09-01\t\d\d:\d\d/);
+  const mwl = execFileSync(process.execPath, [bin, 'timetable', '--days', '1', '--from', '2027-02-08', '--method', 'mwl'], { encoding: 'utf8' });
+  const uq = execFileSync(process.execPath, [bin, 'timetable', '--days', '1', '--from', '2027-02-08'], { encoding: 'utf8' });
+  assert.notEqual(mwl, uq);
+});
+
+test('ESM exports prayerTimesRange', async () => {
+  const esm = await import('../src/index.mjs');
+  assert.equal(esm.prayerTimesRange, m.prayerTimesRange);
+});

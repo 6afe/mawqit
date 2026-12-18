@@ -70,6 +70,7 @@ Note the runs skip Friday/Saturday — that is the Saudi weekend.
 ```sh
 npx mawqit today --city jeddah
 npx mawqit next "maghrib+30m @working" --count 5
+npx mawqit timetable --days 30 --city makkah   # tab-separated, paste into a spreadsheet
 npx mawqit holidays 2027
 npx mawqit explain "fajr-15m @ramadan"
 ```
@@ -80,6 +81,7 @@ npx mawqit explain "fajr-15m @ramadan"
   — methods: `ummalqura` (default), `mwl`, `egyptian`, `karachi`, `isna`,
   `dubai`, `qatar`, `kuwait`. Cities: riyadh, makkah, madinah, jeddah,
   dammam, khobar, abha, tabuk, hail, jazan, taif, buraidah.
+- `prayerTimesRange(from?, days?, options)` — timetable: one `prayerTimes` result per local day (1–400 days).
 - `nextPrayer(date?, options)` — current/next prayer + ms until.
 - `qibla(lat, lng)` — bearing in degrees from true north.
 - `toHijri(date)` / `fromHijri(y, m, d)` / `isRamadan(date)` — Umm al-Qura.
@@ -95,6 +97,7 @@ npx mawqit explain "fajr-15m @ramadan"
 
 - anchor: `fajr sunrise dhuhr asr maghrib isha` or `HH:MM`
 - offset: `+30m`, `-15m`, `+1h30m`
+- several filters are ANDed: `fajr @working @ramadan`
 - filter: `@daily` (default), `@working`, `@weekend`, `@ramadan`,
   `@fri` / `@sun,mon`, `@hijri:MM-DD` (also `@hijri:*-01`, `@hijri:09-*`)
 
